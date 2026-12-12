@@ -37,7 +37,7 @@ export const CRT = {
     text: '#9fe8b0',
     bright: '#d8ffe0',
     accent: '#2ee86b',
-    dim: '#4c8a5c',
+    dim: '#5a9c6c',   // tlumený text: na panelu kontrast asi 5,7 : 1 (pod 4,5 : 1 se přes scanlines špatně čte)
     amber: '#ffc33d',
     red: '#ff5d5d',
 };
@@ -184,6 +184,7 @@ export const soundButton = (scene, x, y, depth = 50, bw = 44, bh = 36) => {
         control.panel = parts;
     };
     refresh();
+    control.close = close;   // Esc ve scéně okénko zavře
     return control;
 };
 

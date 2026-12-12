@@ -56,8 +56,9 @@ export class BattleScene extends Phaser.Scene {
         });
         // co nepřítel v tomto tahu chystá (mezi výpisem a tlačítky)
         this.intentText = body(this, 64, 552, '', { fontSize: '24px', color: CRT.amber });
-        const w = 232, y = 634;
-        const xs = [0, 1, 2, 3, 4].map((i) => 40 + w / 2 + i * (w + 4));
+        // pět tlačítek přesně na šířku panelů nad nimi
+        const gap = 5, w = Math.floor((WIDTH - 80 - 4 * gap) / 5), y = 634;
+        const xs = [0, 1, 2, 3, 4].map((i) => 40 + w / 2 + i * (w + gap));
         this.buttons = [
             button(this, xs[0], y, w, 100, BATTLE.attack, () => this.act('attack'), { index: 1, primary: true, fontSize: 22, icon: ATTRIBUTE_ICONS.ruka }),
             button(this, xs[1], y, w, 100, this.def.talk, () => this.act('talk'), { index: 2, fontSize: 22, icon: ATTRIBUTE_ICONS.usta }),
@@ -65,7 +66,18 @@ export class BattleScene extends Phaser.Scene {
             button(this, xs[3], y, w, 100, '', () => this.act('bag'), { index: 4, fontSize: 22 }),
             button(this, xs[4], y, w, 100, `${BATTLE.flee}\n${BATTLE.fleeHint(difficultyOf(this.state).flee)}`, () => this.act('flee'), { index: 5, fontSize: 22 }),
         ];
-        this.input.keyboard.on('keydown', (e) => { if (/^[1-5]$/.test(e.key)) this.buttons[Number(e.key) - 1].press(); });
+        // Klávesy: 1–5 rovnou, šipky doleva a doprava přepínají zvýrazněné tlačítko, Enter nebo mezerník ho stiskne.
+        // Chvíli po otevření Enter nic nedělá (a držený vůbec), aby odklepnutá replika rovnou neudeřila.
+        this.focus = 0;
+        const focus = (index) => { this.focus = index; this.buttons.forEach((b, i) => b.highlight(i === index)); };
+        focus(0);
+        const opened = this.time.now;
+        this.input.keyboard.addCapture(['LEFT', 'RIGHT', 'SPACE', 'ENTER']);
+        this.input.keyboard.on('keydown', (e) => {
+            if (/^[1-5]$/.test(e.key)) { focus(Number(e.key) - 1); this.buttons[this.focus].press(); }
+            else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') focus((this.focus + (e.key === 'ArrowRight' ? 1 : -1) + 5) % 5);
+            else if ((e.key === 'Enter' || e.key === ' ') && !e.repeat && this.time.now - opened > 350) this.buttons[this.focus].press();
+        });
         scanlines(this);
         this.say(this.def.intro);
         this.refresh();

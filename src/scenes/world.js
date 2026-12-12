@@ -1613,7 +1613,7 @@ export class WorldScene extends Phaser.Scene {
     }
 
     onPointer(pointer) {
-        if (this.busy || this.hud?.panel || this.hud?.quests || this.hud?.jumps) return;
+        if (this.busy || this.hud?.modal) return;
         const world = pointer.positionToCamera(this.cameras.main);
         // Klepnutí na postavu (i na její hlavu nad sousední dlaždicí) má přednost před dlaždicí pod prstem.
         const hit = Object.values(this.stops).find((stop) => stop.sprite.getBounds().contains(world.x, world.y));
@@ -1696,7 +1696,7 @@ export class WorldScene extends Phaser.Scene {
         if (!this.player) return;
         this.tileMark.setVisible(false);
         if (this.hud?.input?.hitTestPointer(pointer).length) { this.cursorName = null; return; }
-        if (this.busy || this.hud?.panel || this.hud?.quests || this.hud?.jumps || pointer.y < 52) { this.setCursor('jit'); return; }
+        if (this.busy || this.hud?.modal || pointer.y < 52) { this.setCursor('jit'); return; }
         const world = pointer.positionToCamera(this.cameras.main);
         const t = this.pick(world.x, world.y);
         const inside = this.inside(t.a, t.b);
@@ -1859,9 +1859,9 @@ export class WorldScene extends Phaser.Scene {
         const lit = this.player.visible && this.shadow.visible, raised = this.tile.L === 1 || this.height(this.tile.a, this.tile.b, this.tile.L) > 0;
         this.halo.setPosition(this.player.x, this.player.y).setDepth(raised ? this.player.depth - 2 : -89000).setVisible(lit);
         this.haloNear.setPosition(this.player.x, this.player.y - 30).setDepth(this.player.depth + 0.5).setVisible(lit);
-        if (this.tileMark.visible && (this.busy || this.hud?.panel || this.hud?.quests || this.hud?.jumps)) this.tileMark.setVisible(false);
+        if (this.tileMark.visible && (this.busy || this.hud?.modal)) this.tileMark.setVisible(false);
         if (!this.moving) {
-            if (!this.path.length && !this.busy && !this.hud?.panel && !this.hud?.quests && !this.hud?.jumps) {
+            if (!this.path.length && !this.busy && !this.hud?.modal) {
                 if (this.pendingTalk) { const id = this.pendingTalk; this.pendingTalk = null; this.talk(id); return; }
                 const step = this.keyStep();
                 if (step) this.path = [step];

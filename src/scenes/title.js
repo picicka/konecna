@@ -29,7 +29,7 @@ export class TitleScene extends Phaser.Scene {
         this.events.once('shutdown', () => { this.game.events.off('sound-unlocked', hum); sound.neon(false); });
         // telefon: tlačítka v rohu jsou dvakrát větší, aby šla trefit prstem
         const big = MOBILE ? [96, 76] : [44, 36], by = MOBILE ? 52 : 36, bx = (i) => WIDTH - (MOBILE ? 60 + i * 106 : 48 + i * 52);
-        soundButton(this, bx(1), by, 50, ...big);
+        const volume = soundButton(this, bx(1), by, 50, ...big);
         // celá obrazovka; na iPhonu to prohlížeč neumí, tam místo tlačítka rada přidat hru na plochu
         const full = fullscreenButton(this, bx(0), by, 50, ...big);
         const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -43,21 +43,29 @@ export class TitleScene extends Phaser.Scene {
         sound.music('title');
         // (i) O hře: zdroje dat, kdo hru dělá a jak se ukládá
         button(this, bx(MOBILE ? 2 : 3), by, ...big, ABOUT.button, () => { this.about ??= aboutPanel(this, ABOUT, () => { this.about = null; }); }, { fontSize: 22, center: true }).setDepth(50);
-        this.input.keyboard.on('keydown-ESC', () => this.about?.close());
+        this.input.keyboard.on('keydown-ESC', () => { if (this.about) this.about.close(); else if (volume.panel) volume.close(); });
 
         this.ready = false;
         this.time.delayedCall(BUTTON_DELAY, () => {
             const saved = loadPosition();
-            const start = button(this, WIDTH / 2, 470, 480, 52, TITLE.start, () => this.start(), { primary: true, center: true, fontSize: 32 }).setAlpha(0);
+            // S uloženou hrou je výchozí volba Pokračovat (Enter nesmí rozehranou hru smazat); šipky nahoru a dolů přepínají.
+            const start = button(this, WIDTH / 2, 470, 480, 52, TITLE.start, () => this.start(), { primary: !saved, center: true, fontSize: 32 }).setAlpha(0);
             const controls = [start];
-            if (saved) controls.push(button(this, WIDTH / 2, 536, 480, 44, TITLE.resume, () => this.resume(saved), { center: true, fontSize: 26 }).setAlpha(0));
+            if (saved) controls.push(button(this, WIDTH / 2, 536, 480, 44, TITLE.resume, () => this.resume(saved), { primary: true, center: true, fontSize: 26 }).setAlpha(0));
             const cursor = body(this, WIDTH / 2 - 256, 470, '>', { fontSize: '32px', color: CRT.accent }).setOrigin(0.5, 0.5).setAlpha(0);
-            body(this, WIDTH / 2, 640, TITLE.hint, { fontSize: '24px', color: CRT.dim, align: 'center', wordWrap: { width: 900 } }).setOrigin(0.5, 0.5);
+            let pick = controls.length - 1;
+            const focus = (index) => { pick = index; cursor.setY(controls[pick].y); controls.forEach((control, i) => control.highlight(controls.length > 1 && i === pick)); };
+            focus(pick);
+            body(this, WIDTH / 2, 640, TITLE.hint, { fontSize: '24px', color: CRT.dim, align: 'center', wordWrap: { width: 1000 } }).setOrigin(0.5, 0.5);
             this.tweens.add({ targets: [...controls, cursor], alpha: 1, duration: 600 });
             this.tweens.add({ targets: cursor, alpha: 0, duration: 500, yoyo: true, repeat: -1, delay: 600 });
             this.ready = true;
-            this.input.keyboard.on('keydown-ENTER', () => (this.about ? this.about.close() : start.press()));
-            this.input.keyboard.on('keydown-SPACE', () => (this.about ? this.about.close() : start.press()));
+            const confirm = () => (this.about ? this.about.close() : controls[pick].press());
+            this.input.keyboard.on('keydown-ENTER', confirm);
+            this.input.keyboard.on('keydown-SPACE', confirm);
+            const move = (step) => { if (!this.about) focus((pick + step + controls.length) % controls.length); };
+            this.input.keyboard.on('keydown-UP', () => move(-1));
+            this.input.keyboard.on('keydown-DOWN', () => move(1));
         });
     }
 

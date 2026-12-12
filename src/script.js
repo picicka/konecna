@@ -580,7 +580,7 @@ export const ITEMS = {
 // Taška (T): výbava ve slotech, zásoby a věci. Řádek výbavy ukazuje, co věc dává.
 export const BAG = {
     title: 'Taška', gear: 'Výbava', supplies: 'Zásoby', items: 'Věci', things: 'Výbava v tašce',
-    tabs: { bag: 'Taška', quests: 'Úkoly', trust: 'Kdo vám věří' }, tabHint: 'Šipky doleva a doprava přepínají. Q deník, T taška, Esc zavře.', xp: (n) => `Do další úrovně: ${n} ${n === 1 ? 'zkušenost' : n <= 4 ? 'zkušenosti' : 'zkušeností'}`,
+    tabs: { bag: 'Taška', quests: 'Úkoly', trust: 'Kdo vám věří' }, tabHint: 'Šipky doleva a doprava přepínají záložky, nahoru a dolů vybírají tlačítko, Enter ho stiskne. Q deník, T taška, Esc zavře.', xp: (n) => `Do další úrovně: ${n} ${n === 1 ? 'zkušenost' : n <= 4 ? 'zkušenosti' : 'zkušeností'}`,
     slots: { zbran: 'Zbraň', odev: 'Oděv', talisman: 'Talisman' },
     empty: 'nic', noSupplies: 'Žádné zásoby. Obvazy a jídlo prodávají na tržišti a u stánků.', noThings: 'Nic dalšího.',
     use: 'Použít', worn: 'na sobě', wear: 'Vzít si', takeOff: 'Sundat', full: 'Srdce máte plné.',

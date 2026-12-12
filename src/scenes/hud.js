@@ -31,7 +31,7 @@ export class HudScene extends Phaser.Scene {
             return body(this, x + 38, 26, '', { fontSize: '26px', color: CRT.text }).setOrigin(0, 0.5).setDepth(11);
         });
         this.ticketText = body(this, WIDTH - 24, 26, '', { fontSize: '26px', color: CRT.amber }).setOrigin(1, 0.5).setDepth(11);
-        const about = () => { if (!this.panel && !this.quests && !this.jumps) this.about ??= aboutPanel(this, ABOUT, () => { this.about = null; }, 950); };
+        const about = () => { if (!this.modal) this.about ??= aboutPanel(this, ABOUT, () => { this.about = null; }, 950); };
         if (MOBILE) {
             // telefon: lišta jen ukazuje stav, ovládání je ve sloupci velkých tlačítek vpravo (dotykový cíl aspoň 44 bodů displeje)
             const bw = SIDE - 16, bh = 84, x = WIDTH - SIDE / 2, at = (i) => 62 + bh / 2 + i * (bh + 8);
@@ -39,13 +39,13 @@ export class HudScene extends Phaser.Scene {
             this.questButton = button(this, x, at(0), bw, bh, HUD.quests, () => this.toggleQuests(), big).setDepth(11);
             button(this, x, at(1), bw, bh, HUD.bag, () => this.toggleBag(), big).setDepth(11);
             this.mapButton = button(this, x, at(2), bw, bh, HUD.map, () => this.toggleMap(), big).setDepth(11);
-            soundButton(this, x, at(3), 11, bw, bh);
+            this.volume = soundButton(this, x, at(3), 11, bw, bh);
             button(this, x, at(4), bw, bh, ABOUT.button, about, big).setDepth(11);
             // karta postavy se na telefonu neukazuje sama: tohle tlačítko ji během rozhovoru otevře a zavře
             this.cardButton = button(this, x, at(5), bw, bh, HUD.card, () => this.toggleCard(), { ...big, primary: true }).setDepth(26).setVisible(false);
             if (!navigator.standalone) fullscreenButton(this, x, at(6), 11, bw, 56);
         } else {
-            soundButton(this, 470, 26, 11);
+            this.volume = soundButton(this, 470, 26, 11);
             fullscreenButton(this, 518, 26, 11);
             this.questButton = button(this, 622, 26, 116, 36, HUD.quests, () => this.toggleQuests(), { fontSize: 22, center: true }).setDepth(11);
             this.mapButton = button(this, 746, 26, 116, 36, HUD.map, () => this.toggleMap(), { fontSize: 22, center: true }).setDepth(11);
@@ -120,7 +120,7 @@ export class HudScene extends Phaser.Scene {
             const X = (lx - ox - S) / S, Y = (ly - oy - S / 2) / (S / 2); // X = a + b, Y = b − a
             const a = Math.round((X - Y) / 2), b = Math.round((X + Y) / 2);
             const wsc = this.scene.get('world');
-            if (wsc.busy || this.panel || this.quests) return;
+            if (wsc.busy || this.modal) return;
             wsc.goTo({ a, b, L: wsc.walkable(a, b, 0) ? 0 : 1 });
         });
         this.miniStops = this.add.graphics().setDepth(12);
@@ -233,13 +233,27 @@ export class HudScene extends Phaser.Scene {
         container.add([back, ...parts, ...this.buttons]);
         container.setY(HEIGHT - 16 - height);
         this.panel = container;
-        this.focus = -1;
+        this.openFocus();
     }
 
     closePanel() {
         this.panel?.destroy();
         this.panel = null;
         this.buttons = [];
+    }
+
+    // Je otevřené něco, co bere ovládání (rozhovor, deník, skoky, O hře)? Svět se ptá jen na tohle, takže nové okno
+    // stačí přidat sem a ne do každého zámku zvlášť.
+    get modal() {
+        return Boolean(this.panel || this.quests || this.jumps || this.about);
+    }
+
+    // Panel s více volbami se otevře s první dostupnou volbou zvýrazněnou, aby šel ovládat jen šipkami a Enterem.
+    // Enter chvíli po otevření nic nepotvrdí (a držený Enter vůbec): kdo odklepává repliky, nesmí omylem zvolit.
+    openFocus() {
+        this.focus = -1;
+        this.openedAt = this.time.now;
+        if (this.buttons.length > 1) this.setFocus(this.buttons.findIndex((control) => !control.disabled));
     }
 
     say(speaker, lines, face = null) {
@@ -359,6 +373,7 @@ export class HudScene extends Phaser.Scene {
     toggleBag() { this.toggleJournal('bag'); }
 
     toggleJournal(tab) {
+        if (this.panel?.locks || this.about) return;
         this.registry.get('sound')?.open();
         if (this.quests && (!tab || tab === this.tab)) { this.quests.destroy(); this.quests = null; return; }
         this.renderJournal(tab ?? this.tab ?? 'quests');
@@ -368,8 +383,16 @@ export class HudScene extends Phaser.Scene {
         this.quests?.destroy();
         this.tab = tab;
         const st = this.state;
-        const parts = [panel(this, 40, 64, WIDTH - 80, HEIGHT - 84)];
-        const text = (x, y, value, style = {}) => { const t = body(this, x, y, value, { fontSize: '22px', lineSpacing: -4, ...style }); parts.push(t); return t; };
+        // Podklad pod deníkem ztmaví svět a bere klepnutí (jinak by šla skrz deník zmáčknout volba rozhovoru pod ním);
+        // lištu a na telefonu sloupec tlačítek nechává volné, deník se sloupci vyhne.
+        const right = WIDTH - 40 - SIDE;
+        const shade = this.add.rectangle(0, 52, WIDTH - SIDE, HEIGHT - 52, 0x050806, 0.85).setOrigin(0, 0).setInteractive();
+        shade.on('pointerdown', (pointer, lx, ly, event) => event?.stopPropagation());
+        const parts = [shade, panel(this, 40, 64, right - 40, HEIGHT - 84, { alpha: 1 })];
+        // telefon: větší písmo a tlačítka na prst (F převádí velikost písma, BH je výška tlačítek, ROW řádek s věcí)
+        const F = (size) => `${MOBILE ? size + 4 : size}px`, BH = MOBILE ? 56 : 40, ROW = MOBILE ? 64 : 52;
+        const text = (x, y, value, style = {}) => { const t = body(this, x, y, value, { fontSize: F(22), lineSpacing: -4, ...style }); parts.push(t); return t; };
+        this.journalButtons = [];
         const stats = itemStats;
         const rerender = (msg = '') => { this.refresh(); this.renderJournal(this.tab, msg); };
 
@@ -381,38 +404,41 @@ export class HudScene extends Phaser.Scene {
         Object.entries(BAG.slots).forEach(([slot, label]) => {
             const key = st.equip[slot];
             parts.push(this.add.rectangle(232, sy, 220, 96, 0x000000, 0.25).setOrigin(0, 0).setStrokeStyle(2, key ? CRT.line : CRT.lineDim));
-            text(242, sy + 6, label.toUpperCase(), { fontSize: '18px', color: CRT.dim });
+            text(242, sy + 6, label.toUpperCase(), { fontSize: '20px', color: CRT.dim });
             text(242, sy + 26, key ? ITEMS[key].name : BAG.empty, { fontSize: '22px', color: key ? CRT.bright : CRT.dim, wordWrap: { width: 200 } });
-            if (key) text(242, sy + 70, stats(ITEMS[key]), { fontSize: '18px', color: CRT.accent });
+            if (key) text(242, sy + 68, stats(ITEMS[key]), { fontSize: '20px', color: CRT.accent });
             sy += 108;
         });
         let ly = 468;
         const next = XP_LEVELS[st.level];
         parts.push(this.add.image(64, ly + 11, 'atlas', 'ico_heart').setScale(2).setOrigin(0, 0.5));
-        text(104, ly, `${st.hp}/${maxHp(st)}${next !== undefined ? ` · ${BAG.xp(next - st.xp)}` : ''}`, { fontSize: '20px', color: CRT.red });
+        text(104, ly, `${st.hp}/${maxHp(st)}${next !== undefined ? ` · ${BAG.xp(next - st.xp)}` : ''}`, { fontSize: F(20), color: CRT.red });
         ly += 30;
         ATTRIBUTES.forEach((a) => {
             const value = attr(st, a), base = st.attributes[a];
             parts.push(this.add.image(64, ly + 14, 'atlas', ATTRIBUTE_ICONS[a]).setScale(2).setOrigin(0, 0.5));
-            text(104, ly, `${ATTRIBUTE_NAMES[a]} ${value}${value > base ? ` (${base} + ${value - base})` : ''}`, { fontSize: '24px', color: value > base ? CRT.accent : CRT.bright });
-            text(104, ly + 24, ATTRIBUTE_INFO[a], { fontSize: '18px', color: CRT.dim, wordWrap: { width: 340 } });
+            text(104, ly, `${ATTRIBUTE_NAMES[a]} ${value}${value > base ? ` (${base} + ${value - base})` : ''}`, { fontSize: F(24), color: value > base ? CRT.accent : CRT.bright });
+            text(104, ly + (MOBILE ? 28 : 24), ATTRIBUTE_INFO[a], { fontSize: '20px', color: CRT.dim, wordWrap: { width: 364 } });
             ly += 54;
         });
 
         // —— vpravo záložky ——
         const tabs = Object.keys(BAG.tabs);
         tabs.forEach((key, i) => {
-            const b = button(this, 560 + i * 196, 96, 186, 40, BAG.tabs[key], () => this.renderJournal(key), { fontSize: 24, center: true, primary: key === tab });
+            const b = button(this, 560 + i * 196, 76 + BH / 2, 186, BH, BAG.tabs[key], () => { this.journalFocus = -1; this.renderJournal(key); }, { fontSize: MOBILE ? 28 : 24, center: true, primary: key === tab });
             if (key === tab) b.highlight(true);
             parts.push(b);
         });
-        parts.push(this.add.rectangle(468, 124, WIDTH - 80 - 452, 2, CRT.lineDim).setOrigin(0, 0));
-        const col = { x: 484, w: 720, y: 136 };
+        parts.push(this.add.rectangle(468, 84 + BH, right - 492, 2, CRT.lineDim).setOrigin(0, 0));
+        const col = { x: 484, w: right - 484 - 36, y: 96 + BH };
         const add = (value, style = {}) => { const t = text(col.x, col.y, value, { wordWrap: { width: col.w }, ...style }); col.y += t.height + 2; return t; };
         const title = (value) => { parts.push(head(this, col.x, col.y, value.toUpperCase(), { color: CRT.amber, fontSize: '14px' })); col.y += 24; };
         if (tab === 'bag') {
             // obrázek věci (vec_<klíč> z art/veci.px.js, 26 × 26 zvětšený dvakrát); věc bez obrázku má prázdné místo
             const ICON = 52;
+            // výbava ve dvou sloupcích (na úzkém telefonu v jednom), ostatní věci až ve čtyřech
+            const gearCols = col.w >= 700 ? 2 : 1, gearStep = MOBILE ? Math.floor(col.w / gearCols) : 364, bw = MOBILE ? 130 : 100;
+            const otherCols = MOBILE ? Math.max(2, Math.min(4, Math.floor(col.w / 230))) : 4, otherStep = MOBILE ? Math.floor(col.w / otherCols) : 182;
             const icon = (key, x, y) => { if (this.textures.get('atlas').has(`vec_${key}`)) parts.push(this.add.image(x, y, 'atlas', `vec_${key}`).setOrigin(0, 0).setScale(2)); };
             const at = (x, y, value, style = {}) => text(x, y, value, { wordWrap: { width: 300 }, ...style });
             title(BAG.things);
@@ -420,17 +446,19 @@ export class HudScene extends Phaser.Scene {
             if (!gearItems.length) add(BAG.noThings, { color: CRT.dim });
             // výbava ve dvou sloupcích; co má hrdinka na sobě, je světlejší a tlačítko říká Sundat
             const cell = (key, i, label, sub, color, press, pressLabel) => {
-                const x = col.x + (i % 2) * 364, y = col.y + Math.floor(i / 2) * ICON;
-                icon(key, x, y);
-                at(x + ICON + 10, y + 2, label, { color, wordWrap: { width: 192 } });
-                at(x + ICON + 10, y + 26, sub, { fontSize: '20px', color: CRT.accent, wordWrap: { width: 200 } });
-                parts.push(button(this, x + 308, y + 26, 100, 36, pressLabel, press, { fontSize: 22, center: true }));
+                const x = col.x + (i % gearCols) * gearStep, y = col.y + Math.floor(i / gearCols) * ROW, tw = gearStep - ICON - 10 - bw - 14;
+                icon(key, x, y + (ROW - ICON) / 2);
+                at(x + ICON + 10, y + 2, label, { color, wordWrap: { width: tw } });
+                at(x + ICON + 10, y + (MOBILE ? 30 : 26), sub, { fontSize: F(20), color: CRT.accent, wordWrap: { width: tw + 8 } });
+                const b = button(this, x + gearStep - 6 - bw / 2, y + ROW / 2, bw, MOBILE ? 54 : 36, pressLabel, press, { fontSize: MOBILE ? 26 : 22, center: true });
+                this.journalButtons.push(b);
+                parts.push(b);
             };
             gearItems.forEach((key, i) => {
                 const item = ITEMS[key], on = st.equip[item.slot] === key;
                 cell(key, i, item.name, stats(item), on ? CRT.bright : CRT.text, () => { equipItem(st, key); rerender(); }, on ? BAG.takeOff : BAG.wear);
             });
-            col.y += Math.ceil(gearItems.length / 2) * ICON;
+            col.y += Math.ceil(gearItems.length / gearCols) * ROW;
             col.y += 8;
             title(BAG.supplies);
             const supplies = Object.entries(st.supplies ?? {}).filter(([, n]) => n > 0);
@@ -440,25 +468,25 @@ export class HudScene extends Phaser.Scene {
                 if (healed) this.registry.get('sound')?.coin();
                 rerender(healed ? HUD.healed(healed) : BAG.full);
             }, BAG.use));
-            col.y += Math.ceil(supplies.length / 2) * ICON + 8;
+            col.y += Math.ceil(supplies.length / gearCols) * ROW + 8;
             title(BAG.items);
             // ostatní věci ve čtyřech sloupcích: obrázek a název
             const other = st.items.filter((k) => !ITEMS[k]?.slot);
-            if (!other.length) add(BAG.noThings, { fontSize: '20px', color: CRT.dim });
+            if (!other.length) add(BAG.noThings, { fontSize: F(20), color: CRT.dim });
             other.forEach((key, i) => {
-                const x = col.x + (i % 4) * 182, y = col.y + Math.floor(i / 4) * ICON;
+                const x = col.x + (i % otherCols) * otherStep, y = col.y + Math.floor(i / otherCols) * ICON;
                 icon(key, x, y);
-                at(x + ICON + 6, y + 4, ITEMS[key]?.name ?? key, { fontSize: '18px', lineSpacing: -6, wordWrap: { width: 120 } });
+                at(x + ICON + 6, y + 4, ITEMS[key]?.name ?? key, { fontSize: F(20), lineSpacing: -6, wordWrap: { width: otherStep - ICON - 10 } });
             });
-            col.y += Math.ceil(other.length / 4) * ICON + 4;
-            add(tickets(st.tickets), { fontSize: '20px', color: CRT.amber });
+            col.y += Math.ceil(other.length / otherCols) * ICON + 4;
+            add(tickets(st.tickets), { fontSize: F(20), color: CRT.amber });
         } else if (tab === 'quests') {
             const j = journal(st);
             title(QUEST.questsTitle);
             const open = j.quests.filter((q) => !q.done), done = j.quests.filter((q) => q.done);
             if (!j.quests.length) add(QUEST.empty, { color: CRT.dim });
             open.forEach((q) => add(`• ${q.title}: ${q.text}`));
-            if (done.length) { col.y += 6; add(`${QUEST.done} ${done.map((q) => q.title).join(', ')}`, { fontSize: '20px', color: CRT.dim }); }
+            if (done.length) { col.y += 6; add(`${QUEST.done} ${done.map((q) => q.title).join(', ')}`, { fontSize: F(20), color: CRT.dim }); }
         } else {
             title(FACTIONS.title);
             const known = factions(st);
@@ -466,16 +494,21 @@ export class HudScene extends Phaser.Scene {
             known.forEach((f) => {
                 col.y += 6;
                 add(`${f.name}${f.level ? `: ${f.level}` : ''}`, { color: CRT.bright });
-                add(`${FACTIONS.metLabel} ${f.met.join(', ')}. ${f.want}`, { fontSize: '20px', color: CRT.text });
-                f.perks.forEach((p) => add(`+ ${p}`, { fontSize: '20px', color: CRT.accent }));
-                if (f.next) add(`${FACTIONS.nextLabel} ${f.next}`, { fontSize: '20px', color: CRT.dim });
+                add(`${FACTIONS.metLabel} ${f.met.join(', ')}. ${f.want}`, { fontSize: F(20), color: CRT.text });
+                f.perks.forEach((p) => add(`+ ${p}`, { fontSize: F(20), color: CRT.accent }));
+                if (f.next) add(`${FACTIONS.nextLabel} ${f.next}`, { fontSize: F(20), color: CRT.dim });
             });
         }
-        text(484, HEIGHT - 50, message || BAG.tabHint, { fontSize: '20px', color: message ? CRT.amber : CRT.dim }).setOrigin(0, 0.5);
-        parts.push(button(this, WIDTH - 160, HEIGHT - 50, 180, 40, HUD.close, () => this.toggleJournal(), { center: true, fontSize: 24 }));
+        // nápověda ke klávesám na telefonu není k ničemu; hláška (vyléčeno, plné srdce) se ukáže vždy
+        const foot = HEIGHT - 30 - BH / 2;
+        if (message || !MOBILE) text(484, foot, message || BAG.tabHint, { fontSize: F(20), color: message ? CRT.amber : CRT.dim, wordWrap: { width: right - 484 - 230 } }).setOrigin(0, 0.5);
+        parts.push(button(this, right - 120, foot, 180, BH, HUD.close, () => this.toggleJournal(), { center: true, fontSize: MOBILE ? 28 : 24 }));
         const container = this.add.container(0, 0).setDepth(40);
         container.add(parts);
         this.quests = container;
+        // zvýraznění tlačítka v tašce přežije překreslení (po Nasadit zůstane na stejném řádku)
+        this.journalFocus = Math.min(this.journalFocus ?? -1, this.journalButtons.length - 1);
+        if (this.journalFocus >= 0) this.journalButtons[this.journalFocus].highlight(true);
     }
 
     // Začátek hry: nejdřív obtížnost (jen když ji stav ještě nemá), pak tvorba postavy.
@@ -508,8 +541,9 @@ export class HudScene extends Phaser.Scene {
             }, { index: i + 1, fontSize: 24, icon: o.icon, iconScale: 3 }));
             const container = this.add.container(0, 0).setDepth(45);
             container.add([...parts, ...this.buttons]);
+            container.locks = true;   // přes tohle okno se deník ani mapa neotevírají
             this.panel = container;
-            this.focus = -1;
+            this.openFocus();
         });
     }
 
@@ -533,8 +567,9 @@ export class HudScene extends Phaser.Scene {
             parts.push(body(this, 360, 610, CREATE.later, { fontSize: '22px', color: CRT.dim, wordWrap: { width: 840 } }));
             const container = this.add.container(0, 0).setDepth(45);
             container.add([...parts, ...this.buttons]);
+            container.locks = true;   // přes tohle okno se deník ani mapa neotevírají
             this.panel = container;
-            this.focus = -1;
+            this.openFocus();
         });
     }
 
@@ -577,7 +612,7 @@ export class HudScene extends Phaser.Scene {
         const aboutY = y + h - 16 - about.height;
         about.setY(aboutY);
         // vlastnosti postavy proti vašim: k čemu jsou a jak by dopadla zkouška
-        const hint = body(this, x + 16, 0, CARD.hint, { fontSize: '18px', color: CRT.dim, wordWrap: { width: CARD_W - 32 }, lineSpacing: -4 });
+        const hint = body(this, x + 16, 0, CARD.hint, { fontSize: '20px', color: CRT.dim, wordWrap: { width: CARD_W - 32 }, lineSpacing: -4 });
         const statsY = aboutY - 12 - hint.height - 4 - 3 * 50;
         hint.setY(statsY);
         c.add(hint);
@@ -588,7 +623,7 @@ export class HudScene extends Phaser.Scene {
             c.add(body(this, x + 54, ry, String(theirs), { fontSize: '28px', color: CRT.bright }));
             const p = diceChance(diff, tieLoses(this.state));
             c.add(body(this, x + 80, ry + 3, `${CARD.you} ${mine} · ${CARD.odds(p)}`, { fontSize: '22px', color: p >= 0.9 ? CRT.accent : p >= 0.1 ? CRT.amber : CRT.red }));
-            c.add(body(this, x + 54, ry + 27, CARD.use[a], { fontSize: '18px', color: CRT.dim }));
+            c.add(body(this, x + 54, ry + 27, CARD.use[a], { fontSize: '20px', color: CRT.dim }));
         });
         c.add(about);
         const frame = stop.sprite.frame;
@@ -620,20 +655,31 @@ export class HudScene extends Phaser.Scene {
             if (place) { this.toggleJumps(); jump(this.game, place); }
             return;
         }
-        if (key === 'm') { this.toggleMap(); return; }
-        if (key === 't' || key === 'i') { this.toggleBag(); return; }
-        if (key === 'q') { this.toggleQuests(); return; }
+        if (event.key === 'Escape' && this.volume?.panel) { this.volume.close(); return; }
+        if (!this.panel?.locks) {
+            if (key === 'm') { this.toggleMap(); return; }
+            if (key === 't' || key === 'i') { this.toggleBag(); return; }
+            if (key === 'q') { this.toggleQuests(); return; }
+        }
+        const confirm = event.key === 'Enter' || event.key === ' ';
         if (this.quests) {
-            if (event.key === 'Escape') this.toggleJournal();
+            // deník: šipky doleva a doprava záložky, nahoru a dolů tlačítka v tašce (Nasadit, Použít), Enter stiskne, Esc zavře
+            if (event.key === 'Escape') { this.toggleJournal(); return; }
             const tabs = Object.keys(BAG.tabs), step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-            if (step) this.renderJournal(tabs[(tabs.indexOf(this.tab) + step + tabs.length) % tabs.length]);
+            if (step) { this.journalFocus = -1; this.renderJournal(tabs[(tabs.indexOf(this.tab) + step + tabs.length) % tabs.length]); return; }
+            const actions = this.journalButtons ?? [];
+            if (actions.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+                const move = event.key === 'ArrowDown' ? 1 : -1;
+                this.journalFocus = this.journalFocus < 0 ? (move > 0 ? 0 : actions.length - 1) : (this.journalFocus + move + actions.length) % actions.length;
+                actions.forEach((control, i) => control.highlight(i === this.journalFocus));
+            } else if (confirm && !event.repeat && actions[this.journalFocus]) actions[this.journalFocus].press();
             return;
         }
         if (!this.panel || !this.buttons.length) return;
         const enabled = (index) => this.buttons[index] && !this.buttons[index].disabled;
-        if (event.key === 'Enter' || event.key === ' ') {
-            if (this.focus >= 0) this.buttons[this.focus].press();
-            else if (this.buttons.length === 1) this.buttons[0].press();
+        if (confirm) {
+            if (this.buttons.length === 1) this.buttons[0].press();
+            else if (!event.repeat && this.time.now - (this.openedAt ?? 0) > 350 && enabled(this.focus)) this.buttons[this.focus].press();
             return;
         }
         if (/^[1-9]$/.test(event.key)) {
@@ -642,8 +688,12 @@ export class HudScene extends Phaser.Scene {
             return;
         }
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            const step = event.key === 'ArrowDown' ? 1 : -1;
-            this.setFocus((this.focus + step + this.buttons.length) % this.buttons.length);
+            // vypnuté volby (zašedlé zboží) se přeskakují
+            const step = event.key === 'ArrowDown' ? 1 : -1, n = this.buttons.length;
+            for (let i = 1; i <= n; i++) {
+                const index = (((this.focus < 0 && step < 0 ? 0 : this.focus) + step * i) % n + n) % n;
+                if (enabled(index)) { this.setFocus(index); break; }
+            }
         }
     }
 
